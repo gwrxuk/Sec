@@ -1,0 +1,44 @@
+{
+  "name": "compliance-api",
+  "version": "1.0.0",
+  "description": "HIPAA/SOC 2 compliant API service",
+  "main": "src/index.js",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "build": "echo 'No build step required'",
+    "test": "node --test",
+    "audit": "npm audit --audit-level=high",
+    "lint": "eslint src/"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "helmet": "^7.1.0",
+    "cors": "^2.8.5",
+    "express-rate-limit": "^7.1.5",
+    "winston": "^3.11.0",
+    "uuid": "^9.0.1",
+    "jsonwebtoken": "^9.0.2",
+    "bcrypt": "^5.1.1",
+    "express-validator": "^7.0.1",
+    "pg": "^8.11.3"
+  },
+  "devDependencies": {
+    "eslint": "^8.56.0",
+    "eslint-config-security": "^2.0.0"
+  },
+  "keywords": [
+    "hipaa",
+    "soc2",
+    "compliance",
+    "security",
+    "api"
+  ],
+  "author": "Security Team",
+  "license": "MIT"
+}
+

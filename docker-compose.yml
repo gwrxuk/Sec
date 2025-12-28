@@ -1,0 +1,303 @@
+version: "3.9"
+
+# Security & Compliance Docker Compose Configuration
+# Designed for HIPAA, SOC 2, and PCI-DSS compliance requirements
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "50m"
+    max-file: "10"
+    labels: "service,environment"
+    tag: "{{.Name}}/{{.ID}}"
+
+x-security-opts: &security-opts
+  security_opt:
+    - no-new-privileges:true
+  read_only: true
+  cap_drop:
+    - ALL
+
+services:
+  # ══════════════════════════════════════════════════════════════════
+  # SECURE API SERVICE - Main application with compliance features
+  # ══════════════════════════════════════════════════════════════════
+  api:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+      args:
+        - BUILD_DATE=${BUILD_DATE:-$(date -u +"%Y-%m-%dT%H:%M:%SZ")}
+        - VERSION=${VERSION:-1.0.0}
+    container_name: compliance-api
+    <<: *security-opts
+    cap_add:
+      - NET_BIND_SERVICE
+    user: "1000:1000"
+    ports:
+      - "8443:8443"
+    environment:
+      - NODE_ENV=production
+      - LOG_LEVEL=info
+      - ENCRYPTION_KEY_PATH=/run/secrets/encryption_key
+      - JWT_SECRET_PATH=/run/secrets/jwt_secret
+      - DATABASE_URL_PATH=/run/secrets/db_url
+      - AUDIT_LOG_ENABLED=true
+      - TLS_ENABLED=true
+      - HIPAA_MODE=true
+    secrets:
+      - encryption_key
+      - jwt_secret
+      - db_url
+    volumes:
+      - api-tmp:/tmp
+      - audit-logs:/var/log/audit
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "https://localhost:8443/health", "--no-check-certificate"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - internal
+      - monitoring
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    restart: unless-stopped
+
+  # ══════════════════════════════════════════════════════════════════
+  # POSTGRESQL DATABASE - Encrypted at rest with audit logging
+  # ══════════════════════════════════════════════════════════════════
+  postgres:
+    build:
+      context: ./services/postgres
+      dockerfile: Dockerfile
+    container_name: compliance-db
+    <<: *security-opts
+    read_only: false  # PostgreSQL needs write access
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+    user: "999:999"
+    environment:
+      - POSTGRES_USER_FILE=/run/secrets/db_user
+      - POSTGRES_PASSWORD_FILE=/run/secrets/db_password
+      - POSTGRES_DB=compliance_db
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    secrets:
+      - db_user
+      - db_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./services/postgres/init:/docker-entrypoint-initdb.d:ro
+      - audit-logs:/var/log/audit
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$(cat /run/secrets/db_user) -d compliance_db"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - internal
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+    restart: unless-stopped
+
+  # ══════════════════════════════════════════════════════════════════
+  # REDIS - Session store with encryption
+  # ══════════════════════════════════════════════════════════════════
+  redis:
+    build:
+      context: ./services/redis
+      dockerfile: Dockerfile
+    container_name: compliance-cache
+    <<: *security-opts
+    read_only: false
+    user: "999:999"
+    command: redis-server /usr/local/etc/redis/redis.conf
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "--tls", "--cert", "/etc/redis/tls/redis.crt", "--key", "/etc/redis/tls/redis.key", "--cacert", "/etc/redis/tls/ca.crt", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - internal
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+    restart: unless-stopped
+
+  # ══════════════════════════════════════════════════════════════════
+  # NGINX - Reverse proxy with TLS termination and WAF
+  # ══════════════════════════════════════════════════════════════════
+  nginx:
+    build:
+      context: ./services/nginx
+      dockerfile: Dockerfile
+    container_name: compliance-proxy
+    <<: *security-opts
+    cap_add:
+      - NET_BIND_SERVICE
+    user: "101:101"
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./services/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./certs:/etc/nginx/certs:ro
+      - nginx-cache:/var/cache/nginx
+      - nginx-run:/var/run
+      - audit-logs:/var/log/audit
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+      - external
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+    restart: unless-stopped
+
+  # ══════════════════════════════════════════════════════════════════
+  # AUDIT LOG COLLECTOR - Centralized compliance logging
+  # ══════════════════════════════════════════════════════════════════
+  audit-collector:
+    build:
+      context: ./services/audit-collector
+      dockerfile: Dockerfile
+    container_name: compliance-audit
+    <<: *security-opts
+    cap_add:
+      - SYS_TIME
+    volumes:
+      - audit-logs:/var/log/audit:ro
+      - audit-archive:/var/log/archive
+    environment:
+      - RETENTION_DAYS=2555  # 7 years for HIPAA
+      - ENCRYPTION_ENABLED=true
+      - TAMPER_PROOF=true
+    networks:
+      - monitoring
+    logging: *default-logging
+    restart: unless-stopped
+
+  # ══════════════════════════════════════════════════════════════════
+  # VAULT - Secrets management
+  # ══════════════════════════════════════════════════════════════════
+  vault:
+    image: hashicorp/vault:1.15
+    container_name: compliance-vault
+    <<: *security-opts
+    read_only: false
+    cap_add:
+      - IPC_LOCK
+    environment:
+      - VAULT_ADDR=https://127.0.0.1:8200
+      - VAULT_API_ADDR=https://vault:8200
+    volumes:
+      - vault-data:/vault/data
+      - ./services/vault/config:/vault/config:ro
+    command: server
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - internal
+      - monitoring
+    logging: *default-logging
+    restart: unless-stopped
+
+  # ══════════════════════════════════════════════════════════════════
+  # SECURITY SCANNER - Container vulnerability scanning
+  # ══════════════════════════════════════════════════════════════════
+  trivy:
+    image: aquasec/trivy:latest
+    container_name: compliance-scanner
+    <<: *security-opts
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - trivy-cache:/root/.cache/
+      - ./reports:/reports
+    entrypoint: ["tail", "-f", "/dev/null"]
+    networks:
+      - monitoring
+    profiles:
+      - scanning
+
+# ══════════════════════════════════════════════════════════════════
+# SECRETS - External secrets management (use Docker Swarm or external)
+# ══════════════════════════════════════════════════════════════════
+secrets:
+  encryption_key:
+    file: ./secrets/encryption_key.txt
+  jwt_secret:
+    file: ./secrets/jwt_secret.txt
+  db_url:
+    file: ./secrets/db_url.txt
+  db_user:
+    file: ./secrets/db_user.txt
+  db_password:
+    file: ./secrets/db_password.txt
+
+# ══════════════════════════════════════════════════════════════════
+# NETWORKS - Isolated network segments
+# ══════════════════════════════════════════════════════════════════
+networks:
+  internal:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+  external:
+    driver: bridge
+  monitoring:
+    driver: bridge
+    internal: true
+
+# ══════════════════════════════════════════════════════════════════
+# VOLUMES - Persistent storage with encryption support
+# ══════════════════════════════════════════════════════════════════
+volumes:
+  postgres-data:
+    driver: local
+  redis-data:
+    driver: local
+  vault-data:
+    driver: local
+  audit-logs:
+    driver: local
+  audit-archive:
+    driver: local
+  api-tmp:
+    driver: local
+  nginx-cache:
+    driver: local
+  nginx-run:
+    driver: local
+  trivy-cache:
+    driver: local
+

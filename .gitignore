@@ -1,0 +1,92 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# SECURITY-FOCUSED GITIGNORE
+# ══════════════════════════════════════════════════════════════════════════════
+
+# ═══════════════════════════════════
+# SECRETS AND CREDENTIALS (CRITICAL)
+# ═══════════════════════════════════
+secrets/
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+.env
+.env.*
+!.env.example
+
+# Private keys and certificates
+**/private/
+**/tls/*.key
+**/certs/*.key
+
+# ═══════════════════════════════════
+# LOGS AND AUDIT DATA
+# ═══════════════════════════════════
+*.log
+logs/
+audit-logs/
+*.jsonl
+
+# ═══════════════════════════════════
+# BUILD AND RUNTIME
+# ═══════════════════════════════════
+node_modules/
+dist/
+build/
+*.pyc
+__pycache__/
+.cache/
+*.egg-info/
+
+# ═══════════════════════════════════
+# DOCKER
+# ═══════════════════════════════════
+# Docker data volumes (local dev)
+docker-data/
+pgdata/
+redis-data/
+vault-data/
+
+# ═══════════════════════════════════
+# IDE AND EDITOR
+# ═══════════════════════════════════
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ═══════════════════════════════════
+# REPORTS (may contain sensitive data)
+# ═══════════════════════════════════
+reports/*.json
+reports/*-vulnerabilities.*
+
+# Keep directory structure
+!reports/.gitkeep
+
+# ═══════════════════════════════════
+# TEMPORARY FILES
+# ═══════════════════════════════════
+tmp/
+temp/
+*.tmp
+*.temp
+
+# ═══════════════════════════════════
+# BACKUP FILES
+# ═══════════════════════════════════
+*.bak
+*.backup
+*.old
+
+# ═══════════════════════════════════
+# COMPLIANCE EVIDENCE
+# (Should be stored securely, not in git)
+# ═══════════════════════════════════
+evidence/
+audit-evidence/
+
